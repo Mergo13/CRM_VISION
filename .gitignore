@@ -1,0 +1,71 @@
+# =========================================
+# 🚫 Sensitive / environment-specific files
+# =========================================
+config/db.php
+config/smtp.php
+.env
+*.env
+.env.local
+.env.production
+
+# If you use PhpStorm's environment settings
+.idea/
+
+# =========================================
+# ⚙️ Dependencies and build artifacts
+# =========================================
+vendor/
+node_modules/
+composer.lock
+package-lock.json
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# =========================================
+# 🧾 App-generated files (not source)
+# =========================================
+pdf/
+logs/
+tmp/
+cache/
+*.log
+*.bak
+*.tmp
+*.swp
+
+# =========================================
+# 💻 System / OS noise
+# =========================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =========================================
+# 🧩 Version control backups
+# =========================================
+*.orig
+*.rej
+*.zip
+*.tar.gz
+
+# =========================================
+# 📂 Database snapshots / backups
+# =========================================
+db_crm/
+*.sql
+*.csv
+*.sqlite
+
+# =========================================
+# 🔒 Optional: ignore all config overrides
+# =========================================
+/config/*.local.php
+/config/*.override.php
+
+# =========================================
+# 🧠 IDE / editor specific
+# =========================================
+.vscode/
+*.iml
+*.idea/

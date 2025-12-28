@@ -59,8 +59,21 @@ try {
 
     $stufe = intval($_POST['stufe'] ?? 0); // 0 = Zahlungserinnerung, 1..3 Mahnungen
     $due_days = intval($_POST['due_days'] ?? 7);
+    // Optional overrides / additional fields from form
+    $created_by = trim($_POST['created_by'] ?? '');
+    $custom_datum = trim($_POST['datum'] ?? '');
+    $net_amount_override = isset($_POST['net_amount']) && $_POST['net_amount'] !== '' ? floatval($_POST['net_amount']) : null;
+    $ust_percent_input = isset($_POST['ust_percent']) && $_POST['ust_percent'] !== '' ? floatval($_POST['ust_percent']) : null;
+    $interest_percent_input = isset($_POST['interest_percent']) && $_POST['interest_percent'] !== '' ? floatval($_POST['interest_percent']) : null;
+    $stage_fee_input = isset($_POST['stage_fee']) && $_POST['stage_fee'] !== '' ? floatval($_POST['stage_fee']) : null;
+    $days_overdue_input = isset($_POST['days_overdue']) && $_POST['days_overdue'] !== '' ? intval($_POST['days_overdue']) : null;
+    $email_result_input = isset($_POST['email_result']) ? trim($_POST['email_result']) : null;
+    $db_text = trim($_POST['text'] ?? '');
+
+    // Backward-compat legacy param names
     $interest_input = isset($_POST['interest']) ? trim($_POST['interest']) : '';
     $mahn_input = isset($_POST['mahngebuehr']) ? trim($_POST['mahngebuehr']) : '';
+
     $send_now = isset($_POST['send_now']) && $_POST['send_now'] === '1';
     $auto_cron = isset($_POST['auto_cron']) && $_POST['auto_cron'] === '1';
     $note = trim($_POST['note'] ?? '');
@@ -98,11 +111,24 @@ try {
     $interest_percent = ($interest_input === '') ? ($isB2B ? 10.73 : 4.00) : floatval($interest_input);
     $stage_fee_amount = ($mahn_input === '') ? ($isB2B ? 40.00 : 3.00) : floatval($mahn_input);
 
+    // Apply explicit overrides from new fields when present
+    if ($interest_percent_input !== null) { $interest_percent = $interest_percent_input; }
+    if ($stage_fee_input !== null) { $stage_fee_amount = $stage_fee_input; }
+    if ($net_amount_override !== null) { $base_amount = $net_amount_override; }
+
+    // Calculate amounts
     $interest_amount = round(($interest_percent / 100.0) * $base_amount, 2);
     $stage_fee_amount = round($stage_fee_amount, 2);
-    $total_due = round($base_amount + $interest_amount + $stage_fee_amount, 2);
 
-    // days_overdue from faelligkeit if present
+    // Optional VAT on net amount
+    $ust_percent = ($ust_percent_input !== null) ? $ust_percent_input : null;
+    $ust_amount = ($ust_percent !== null) ? round(($ust_percent / 100.0) * $base_amount, 2) : null;
+
+    // Total due includes VAT when provided
+    $total_due = $base_amount + $interest_amount + $stage_fee_amount + ($ust_amount ?? 0.0);
+    $total_due = round($total_due, 2);
+
+    // days_overdue from faelligkeit if present (can be overridden by POST)
     $days_overdue = null;
     if (!empty($rechnung['faelligkeit'])) {
         $due_date = @date_create($rechnung['faelligkeit']);
@@ -115,9 +141,10 @@ try {
             }
         }
     }
+    if ($days_overdue_input !== null) { $days_overdue = $days_overdue_input; }
 
     // ---- ensure pdf directory exists and writable ----
-    $pdfDirCandidate = __DIR__ . '/../pdf';
+    $pdfDirCandidate = __DIR__ . '/../pdf/mahnungen';
     if (!is_dir($pdfDirCandidate)) {
         if (!@mkdir($pdfDirCandidate, 0755, true)) {
             throw new Exception("PDF-Verzeichnis existiert nicht und konnte nicht erstellt werden: {$pdfDirCandidate}");
@@ -144,20 +171,93 @@ try {
         $pdf->SetAutoPageBreak(true, 20);
         $pdf->AddPage();
 
+        // ------------------------
+        // DejaVu font loading logic
+        // ------------------------
+        $usingDejaVu = false;
+
+        // Candidate PHP font definition files (makefont.php outputs)
+        $phpFontCandidates = [
+            __DIR__ . '/../vendor/setasign/fpdf/font/DejaVuSans.php',
+            __DIR__ . '/../vendor/setasign/fpdf/font/dejavu-sans-ttf-2.37/DejaVuSans.php',
+            __DIR__ . '/../font/DejaVuSans.php',
+            __DIR__ . '/../fonts/DejaVuSans.php'
+        ];
+
+        foreach ($phpFontCandidates as $pf) {
+            if (file_exists($pf)) {
+                try {
+                    // Some FPDF builds accept a direct path here
+                    $pdf->AddFont('DejaVu', '', $pf);
+                    $pdf->AddFont('DejaVu', 'B', $pf);
+                    $usingDejaVu = true;
+                    break;
+                } catch (Exception $e) {
+                    // ignore and continue
+                }
+            }
+        }
+
+        // If no PHP definition was found, try TTF registration (many forks support AddFont with TTF + $isTTF=true)
+        if (!$usingDejaVu) {
+            $ttfCandidates = [
+                __DIR__ . '/../vendor/setasign/fpdf/font/dejavu-sans-ttf-2.37/ttf/DejaVuSans.ttf',
+                __DIR__ . '/../vendor/setasign/fpdf/font/dejavu/DejaVuSans.ttf',
+                __DIR__ . '/../fonts/DejaVuSans.ttf',
+                __DIR__ . '/../font/DejaVuSans.ttf'
+            ];
+            foreach ($ttfCandidates as $ttf) {
+                if (file_exists($ttf)) {
+                    try {
+                        // 4th parameter true: attempt to register as TrueType font (supported in many FPDF variants)
+                        $pdf->AddFont('DejaVu', '', $ttf, true);
+                        $pdf->AddFont('DejaVu', 'B', $ttf, true);
+                        $usingDejaVu = true;
+                        break;
+                    } catch (Exception $e) {
+                        // ignore and keep trying
+                    }
+                }
+            }
+        }
+
+        // helper: transliterate / prepare text depending on font availability
+        function safe_text_for_pdf($text, $usingDejaVuLocal) {
+            if ($text === null) return '';
+            if ($usingDejaVuLocal) {
+                // Ensure string is UTF-8 (source file should be saved as UTF-8 without BOM)
+                return $text;
+            } else {
+                // Arial in FPDF expects ISO-8859-1 - attempt transliteration
+                if (function_exists('iconv')) {
+                    $out = @iconv('UTF-8', 'ISO-8859-1//TRANSLIT', $text);
+                    if ($out !== false) return $out;
+                }
+                // fallback: replace non-ASCII with '?'
+                return preg_replace('/[^\x20-\x7E]/', '?', $text);
+            }
+        }
+
+        // choose font names used in SetFont calls
+        $regularFont = $usingDejaVu ? 'DejaVu' : 'Arial';
+        $boldFont = $usingDejaVu ? 'DejaVu' : 'Arial';
+
         // header
-        $pdf->SetFont('Arial','B',14);
+        $pdf->SetFont($boldFont,'B',14);
         $companyName = 'Ihre Firma'; // replace with config or DB if available
-        $pdf->Cell(0,7, $companyName, 0, 1);
-        $pdf->SetFont('Arial','',10);
-        $pdf->Cell(0,6, 'Mahnung / Zahlungserinnerung', 0, 1);
+        $pdf->Cell(0,7, safe_text_for_pdf($companyName, $usingDejaVu), 0, 1);
+
+        $pdf->SetFont($regularFont,'',10);
+        $pdf->Cell(0,6, safe_text_for_pdf('Mahnung / Zahlungserinnerung', $usingDejaVu), 0, 1);
         $pdf->Ln(4);
 
         // invoice details & recipient
-        $pdf->SetFont('Arial','',10);
-        $pdf->Cell(100,6, "Rechnung: {$rechnungsnummer}", 0, 0);
-        $pdf->Cell(0,6, "Datum: " . date('Y-m-d'), 0, 1);
+        $pdf->SetFont($regularFont,'',10);
+        $pdf->Cell(100,6, safe_text_for_pdf("Rechnung: {$rechnungsnummer}", $usingDejaVu), 0, 0);
+        $pdf->Cell(0,6, safe_text_for_pdf("Datum: " . date('Y-m-d'), $usingDejaVu), 0, 1);
         $pdf->Ln(2);
-        $pdf->Cell(0,6, "Kunde: " . ($rechnung['client_name'] ?? '') . ($firma ? " ({$firma})" : ''), 0, 1);
+        $clientLine = "Kunde: " . ($rechnung['client_name'] ?? '') . ($firma ? " ({$firma})" : '');
+        $pdf->Cell(0,6, safe_text_for_pdf($clientLine, $usingDejaVu), 0, 1);
         $pdf->Ln(4);
 
         // body text by stage
@@ -171,24 +271,31 @@ try {
         } else {
             $text = "Letzte Mahnung: Sollte die Zahlung weiterhin ausbleiben, behalten wir uns weitere rechtliche Schritte vor.";
         }
-        $pdf->MultiCell(0,6, $text);
+        $pdf->MultiCell(0,6, safe_text_for_pdf($text, $usingDejaVu));
         $pdf->Ln(6);
 
         // amounts table
-        $pdf->SetFont('Arial','',10);
-        $pdf->Cell(120,6, 'Netto Betrag', 1, 0);
-        $pdf->Cell(0,6, number_format($base_amount, 2) . ' €', 1, 1);
-        $pdf->Cell(120,6, 'Verzugszinsen (' . $interest_percent . '%)', 1, 0);
-        $pdf->Cell(0,6, number_format($interest_amount, 2) . ' €', 1, 1);
-        $pdf->Cell(120,6, 'Mahnpauschale', 1, 0);
-        $pdf->Cell(0,6, number_format($stage_fee_amount, 2) . ' €', 1, 1);
-        $pdf->SetFont('Arial','B',12);
-        $pdf->Cell(120,8, 'Total fällig', 1, 0);
-        $pdf->Cell(0,8, number_format($total_due, 2) . ' €', 1, 1);
+        $pdf->SetFont($regularFont,'',10);
+        $pdf->Cell(120,6, safe_text_for_pdf('Netto Betrag', $usingDejaVu), 1, 0);
+        $pdf->Cell(0,6, safe_text_for_pdf(number_format($base_amount, 2) . ' €', $usingDejaVu), 1, 1);
+        $pdf->Cell(120,6, safe_text_for_pdf('Verzugszinsen (' . $interest_percent . '%)', $usingDejaVu), 1, 0);
+        $pdf->Cell(0,6, safe_text_for_pdf(number_format($interest_amount, 2) . ' €', $usingDejaVu), 1, 1);
+        $pdf->Cell(120,6, safe_text_for_pdf('Mahnpauschale', $usingDejaVu), 1, 0);
+        $pdf->Cell(0,6, safe_text_for_pdf(number_format($stage_fee_amount, 2) . ' €', $usingDejaVu), 1, 1);
+        $pdf->SetFont($boldFont,'B',12);
+        $pdf->Cell(120,8, safe_text_for_pdf('Total fällig', $usingDejaVu), 1, 0);
+        $pdf->Cell(0,8, safe_text_for_pdf(number_format($total_due, 2) . ' €', $usingDejaVu), 1, 1);
 
         $pdf->Ln(8);
-        $pdf->SetFont('Arial','I',9);
-        $pdf->MultiCell(0,5, "Hinweis: Diese Mahnung wurde automatisch erstellt.");
+        $pdf->SetFont($regularFont,'I',9);
+        $pdf->MultiCell(0,5, safe_text_for_pdf("Hinweis: Diese Mahnung wurde automatisch erstellt.", $usingDejaVu));
+
+        // If DejaVu isn't available, add a small note in the PDF (helps debugging)
+        if (!$usingDejaVu) {
+            $pdf->Ln(4);
+            $pdf->SetFont($regularFont, '', 7);
+            $pdf->Cell(0, 4, safe_text_for_pdf('Hinweis: DejaVuSans nicht gefunden — Text wurde transliteriert für Arial.', $usingDejaVu), 0, 1);
+        }
 
         // write file
         $pdf->Output('F', $pdfFullPath);
@@ -201,24 +308,30 @@ try {
     }
 
     // ---- insert mahnung into DB ----
-    $pdfPathForDb = 'pdf/' . $pdfFilename; // relative path stored in DB
+    $pdfPathForDb = 'pdf/mahnungen/' . $pdfFilename; // relative path stored in DB
+
+    // Prefer custom date from form; otherwise invoice date; fallback to today
+    $datumForDb = ($custom_datum !== '') ? $custom_datum : (($rechnung['datum'] ?? null) ?: date('Y-m-d'));
 
     $insertSql = "INSERT INTO mahnungen
-        (rechnung_id, stufe, created_at, datum, text, sent_email, email_result, note, pdf_path, net_amount, interest_percent, interest_amount, stage_fee, total_due, days_overdue)
+        (rechnung_id, stufe, created_at, created_by, datum, text, sent_email, email_result, note, pdf_path, net_amount, ust_percent, ust_amount, interest_percent, interest_amount, stage_fee, total_due, days_overdue)
         VALUES
-        (:rechnung_id, :stufe, NOW(), :datum, :text, :sent_email, :email_result, :note, :pdf_path, :net_amount, :interest_percent, :interest_amount, :stage_fee, :total_due, :days_overdue)";
+        (:rechnung_id, :stufe, NOW(), :created_by, :datum, :text, :sent_email, :email_result, :note, :pdf_path, :net_amount, :ust_percent, :ust_amount, :interest_percent, :interest_amount, :stage_fee, :total_due, :days_overdue)";
 
     $stmt = $pdo->prepare($insertSql);
     $stmt->execute([
         ':rechnung_id' => $rechnung_id,
         ':stufe' => $stufe,
-        ':datum' => $rechnung['datum'] ?? null,
-        ':text' => '',
+        ':created_by' => ($created_by !== '' ? $created_by : null),
+        ':datum' => $datumForDb,
+        ':text' => $db_text,
         ':sent_email' => $send_now ? 1 : 0,
-        ':email_result' => null,
+        ':email_result' => ($email_result_input !== null && $email_result_input !== '' ? $email_result_input : null),
         ':note' => $note . ($auto_cron ? ' [auto_cron]' : ''),
         ':pdf_path' => $pdfPathForDb,
         ':net_amount' => $base_amount,
+        ':ust_percent' => $ust_percent,
+        ':ust_amount' => $ust_amount,
         ':interest_percent' => $interest_percent,
         ':interest_amount' => $interest_amount,
         ':stage_fee' => $stage_fee_amount,
@@ -234,7 +347,10 @@ try {
 
     // ---- compute robust PDF URL to return to client ----
     // Build safe URL via the serve_pdf endpoint
-    $pdfUrl = '/pages/serve_pdf.php?file=' . rawurlencode(basename($pdfPathForDb));
+// Use the secure serve_pdf endpoint to avoid router/redirect loops.
+// Ensure $pdfFilename contains only the file basename
+    $pdfFilenameSafe = basename($pdfFilename);
+    $pdfUrl = '/pages/serve_pdf.php?file=' . rawurlencode($pdfFilenameSafe);
 
     // Preferred: map filesystem path to DOCUMENT_ROOT if possible to create absolute URL
     if (!empty($_SERVER['DOCUMENT_ROOT']) && strpos($pdfFullPath, $_SERVER['DOCUMENT_ROOT']) === 0 && !empty($_SERVER['HTTP_HOST'])) {

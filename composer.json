@@ -1,0 +1,12 @@
+{
+  "require": {
+    "phpmailer/phpmailer": "^7.0",
+    "setasign/fpdf": "1.8.6",
+    "mpdf/mpdf": "^8.2",
+    "google/analytics-data": "^0.23.1",
+    "ext-pdo": "*",
+    "endroid/qr-code": "^6.0",
+    "ext-iconv": "*",
+    "nesbot/carbon": "^3.10"
+  }
+}
