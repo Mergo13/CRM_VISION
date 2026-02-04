@@ -4,7 +4,7 @@ ini_set('display_errors', 1);
 
 include '../includes/header.php';
 require '../config/db.php';
-
+global $pdo;
 // Allowed fields to update
 $fields = ['kundennummer','firma','name','email','adresse','plz','ort','telefon','atu'];
 

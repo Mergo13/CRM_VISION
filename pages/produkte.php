@@ -140,8 +140,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['new_price'])) {
 }
 
 
+// ========== Produkt bearbeiten ==========
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_product'])) {
+    $produktId = (int)($_POST['produkt_id'] ?? 0);
+    $name = trim((string)($_POST['name'] ?? ''));
+    $beschreibung = isset($_POST['beschreibung']) ? trim((string)$_POST['beschreibung']) : null;
+    $mwst = isset($_POST['mwst']) && $_POST['mwst'] !== '' ? (float)$_POST['mwst'] : 20.0;
+
+    if ($produktId > 0 && $name !== '') {
+        $stmt = $pdo->prepare("UPDATE produkte SET name = ?, beschreibung = ?, mwst = ? WHERE id = ?");
+        $stmt->execute([$name, ($beschreibung !== '' ? $beschreibung : null), $mwst, $produktId]);
+        $flash[] = [
+            'type' => 'success',
+            'text' => "✏️ Produkt aktualisiert: <strong>" . htmlspecialchars($name) . "</strong>"
+        ];
+    } else {
+        $flash[] = [
+            'type' => 'warning',
+            'text' => 'Bitte einen gültigen Produktnamen angeben.'
+        ];
+    }
+}
+
 // ========== Produkte + Preise laden ==========
 $produkte = $pdo->query("SELECT * FROM produkte ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
+
+// Kompakte Produktliste mit Basispreis (p.preis oder kleinste Staffel)
+$produkt_liste = $pdo->query("SELECT p.id, p.artikelnummer, p.name, p.mwst,
+       COALESCE(
+         p.preis,
+         (SELECT pp.preis FROM produkt_preise pp WHERE pp.produkt_id = p.id ORDER BY pp.menge ASC LIMIT 1)
+       ) AS basispreis
+  FROM produkte p
+  ORDER BY p.name ASC")->fetchAll(PDO::FETCH_ASSOC);
 ?>
 
 <div class="container py-4">
@@ -151,6 +182,44 @@ $produkte = $pdo->query("SELECT * FROM produkte ORDER BY id DESC")->fetchAll(PDO
         <div>
             <h2 class="text-primary mb-1">Produkte verwalten</h2>
             <p class="text-muted mb-0">Produkte, Preisstaffeln und CSV-Import verwalten.</p>
+        </div>
+    </div>
+
+    <!-- Kompakte Produktliste -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-light d-flex justify-content-between align-items-center">
+            <strong>Produktliste</strong>
+            <span class="text-muted small">Basispreise inkl. Staffel-Start</span>
+        </div>
+        <div class="card-body p-0">
+            <?php if (empty($produkt_liste)): ?>
+                <div class="p-3 text-muted">Noch keine Produkte vorhanden.</div>
+            <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width:140px">Artikel-Nr.</th>
+                                <th>Name</th>
+                                <th style="width:160px" class="text-end">Preis (Basis)</th>
+                                <th style="width:110px" class="text-end">MWSt %</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($produkt_liste as $row): ?>
+                            <tr>
+                                <td class="text-muted"><?= htmlspecialchars($row['artikelnummer'] ?? '') ?></td>
+                                <td><?= htmlspecialchars($row['name'] ?? '') ?></td>
+                                <td class="text-end">
+                                    <?= number_format((float)($row['basispreis'] ?? 0), 2, ',', '.') ?> €
+                                </td>
+                                <td class="text-end"><?= htmlspecialchars((string)$row['mwst']) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -177,7 +246,7 @@ sku,name,description,vat,price_1,price_5,price_10,price_25,price_50,price_100,pr
                     </pre>
 
                     <?php
-                    $csv_import_url = "/api/products_import_csv.php";
+                    $csv_import_url = "api/products_import_csv.php";
                     $csv_api_token  = ""; // falls du einen API-Token nutzt
                     include __DIR__ . "/partials/csv_import_widget.php";
                     ?>
@@ -211,7 +280,7 @@ sku,name,description,vat,price_1,price_5,price_10,price_25,price_50,price_100,pr
                         </div>
 
                         <div class="col-12 mt-2">
-                            <button type="submit" class="btn btn-primary shadow-sm">
+                            <button type="submit" class="btn btn-primary btn-touch shadow-sm">
                                 💾 Speichern
                             </button>
                         </div>
@@ -244,6 +313,7 @@ sku,name,description,vat,price_1,price_5,price_10,price_25,price_50,price_100,pr
                                 <span class="badge bg-success">
                                     MWSt: <?= (float)$p['mwst'] ?>%
                                 </span>
+                                <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#editProduct<?= (int)$p['id'] ?>" aria-expanded="false" aria-controls="editProduct<?= (int)$p['id'] ?>" title="Bearbeiten">✏️</button>
                                 <form method="POST"
                                       onsubmit="return confirm('Produkt wirklich löschen? Alle Preisstaffeln werden ebenfalls gelöscht!');">
                                     <input type="hidden" name="delete_product" value="1">
@@ -251,6 +321,28 @@ sku,name,description,vat,price_1,price_5,price_10,price_25,price_50,price_100,pr
                                     <button class="btn btn-outline-danger btn-sm" title="Produkt löschen">🗑</button>
                                 </form>
                             </div>
+                        </div>
+
+                        <div class="collapse" id="editProduct<?= (int)$p['id'] ?>">
+                            <form method="POST" class="row g-2 mt-2">
+                                <input type="hidden" name="edit_product" value="1">
+                                <input type="hidden" name="produkt_id" value="<?= (int)$p['id'] ?>">
+                                <div class="col-md-6">
+                                    <label class="form-label">Produktname</label>
+                                    <input type="text" name="name" class="form-control" value="<?= htmlspecialchars($p['name'] ?? '') ?>" required>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label">MWSt (%)</label>
+                                    <input type="number" step="0.01" name="mwst" class="form-control" value="<?= htmlspecialchars((string)$p['mwst']) ?>">
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label">Beschreibung</label>
+                                    <textarea name="beschreibung" rows="3" class="form-control"><?= htmlspecialchars($p['beschreibung'] ?? '') ?></textarea>
+                                </div>
+                                <div class="col-12">
+                                    <button type="submit" class="btn btn-success btn-sm">💾 Speichern</button>
+                                </div>
+                            </form>
                         </div>
 
                         <?php if (!empty($p['beschreibung'])): ?>

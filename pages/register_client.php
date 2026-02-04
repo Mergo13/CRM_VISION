@@ -5,12 +5,18 @@ try {
 } catch (Throwable $e) {
     $db_error = $e->getMessage();
 }
+global $pdo;
 
 error_reporting(E_ALL);
 ini_set('display_errors', 1);
 
 if (isset($db_error)) {
-    echo "<div class='container mt-4'><div class='alert alert-danger'>Datenbankverbindung fehlgeschlagen. Bitte prüfen Sie die Konfiguration in config/app-config.php. <br><small>" . htmlspecialchars($db_error) . "</small></div></div>";
+    echo "<div class='container mt-4'>
+            <div class='alert alert-danger'>
+                Datenbankverbindung fehlgeschlagen.
+                <br><small>" . htmlspecialchars($db_error) . "</small>
+            </div>
+          </div>";
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $lastId = (int)$pdo->query("SELECT COALESCE(MAX(id),0) FROM clients")->fetchColumn();
@@ -33,77 +39,101 @@ if (isset($db_error)) {
             $_POST['atu'] ?? null
         ]);
 
-        echo "<div class='alert alert-success shadow-sm mt-3'>✅ Kunde erfolgreich gespeichert! Kundennummer: <strong>" . htmlspecialchars($kundennummer) . "</strong></div>";
+        echo "<div class='container mt-4'>
+                <div class='alert alert-success shadow-soft'>
+                    ✅ Kunde erfolgreich gespeichert!
+                    Kundennummer:
+                    <strong>" . htmlspecialchars($kundennummer) . "</strong>
+                </div>
+              </div>";
     } catch (Throwable $e) {
-        echo "<div class='alert alert-danger shadow-sm mt-3'>Fehler beim Speichern des Kunden: " . htmlspecialchars($e->getMessage()) . "</div>";
+        echo "<div class='container mt-4'>
+                <div class='alert alert-danger shadow-soft'>
+                    Fehler beim Speichern:
+                    " . htmlspecialchars($e->getMessage()) . "
+                </div>
+              </div>";
     }
 }
 ?>
 
-<div class="container mt-4">
-    <div class="card shadow-sm p-4">
-        <h2 class="mb-4 text-primary">Kunde registrieren</h2>
+<main class="container-fluid px-4 py-3" data-form-page>
 
-        <form method="POST" class="row g-3">
-            <div class="col-md-6">
-                <label class="form-label">Name</label>
-                <input type="text" name="name" class="form-control rounded-pill border-primary" placeholder="Max Mustermann" required>
-            </div>
-
-            <div class="col-md-6">
-                <label class="form-label">Email</label>
-                <input type="email" name="email" class="form-control rounded-pill border-primary" placeholder="max@example.com">
-            </div>
-
-            <div class="col-md-6">
-                <label class="form-label">Adresse</label>
-                <input type="text" name="adresse" class="form-control rounded-pill border-primary" placeholder="Musterstraße 1">
-            </div>
-
-            <div class="col-md-2">
-                <label class="form-label">PLZ</label>
-                <input type="text" name="plz" class="form-control rounded-pill border-primary" placeholder="1010">
-            </div>
-
-            <div class="col-md-4">
-                <label class="form-label">Ort</label>
-                <input type="text" name="ort" class="form-control rounded-pill border-primary" placeholder="Wien">
-            </div>
-
-            <div class="col-md-6">
-                <label class="form-label">Telefon</label>
-                <input type="text" name="telefon" class="form-control rounded-pill border-primary" placeholder="+43 660 1234567">
-            </div>
-
-            <div class="col-md-6">
-                <label class="form-label">Firma</label>
-                <input type="text" name="firma" class="form-control rounded-pill border-primary" placeholder="Musterfirma GmbH">
-            </div>
-
-            <div class="col-md-6">
-                <label class="form-label">ATU Nummer</label>
-                <input type="text" name="atu" class="form-control rounded-pill border-primary" placeholder="ATU12345678">
-            </div>
-
-            <div class="col-12 mt-3">
-                <button type="submit" class="btn btn-primary btn-lg shadow-sm">💾 Speichern</button>
-            </div>
-        </form>
+    <!-- Page header -->
+    <div class="mb-4">
+        <h1 class="page-title">Kunde registrieren</h1>
+        <p class="page-sub">Neuen Kunden im System anlegen</p>
     </div>
-</div>
 
-<!-- Optional: Custom CSS for extra beauty -->
-<style>
-    .card {
-        border-radius: 15px;
-    }
-    input.form-control:focus {
-        box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.25);
-    }
-    .btn:hover {
-        transform: scale(1.02);
-        transition: 0.2s;
-    }
-</style>
+    <div class="row justify-content-center">
+        <div class="col-xl-8 col-lg-10">
+
+            <div class="ds-card">
+
+                <form method="POST" class="row g-4">
+
+                    <div class="col-md-6">
+                        <label class="form-label">Name *</label>
+                        <input type="text" name="name" class="form-control"
+                               placeholder="Max Mustermann" required>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">E-Mail</label>
+                        <input type="email" name="email" class="form-control"
+                               placeholder="max@example.com">
+                    </div>
+
+                    <div class="col-md-8">
+                        <label class="form-label">Adresse</label>
+                        <input type="text" name="adresse" class="form-control"
+                               placeholder="Musterstraße 1">
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label">PLZ</label>
+                        <input type="text" name="plz" class="form-control"
+                               placeholder="1010">
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Ort</label>
+                        <input type="text" name="ort" class="form-control"
+                               placeholder="Wien">
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Telefon</label>
+                        <input type="text" name="telefon" class="form-control"
+                               placeholder="+43 660 1234567">
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Firma</label>
+                        <input type="text" name="firma" class="form-control"
+                               placeholder="Musterfirma GmbH">
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">ATU Nummer</label>
+                        <input type="text" name="atu" class="form-control"
+                               placeholder="ATU12345678">
+                    </div>
+
+                    <!-- Actions -->
+                    <div class="col-12 d-flex justify-content-end gap-2 mt-3">
+                        <button type="submit" class="btn btn-primary btn-touch">
+                            <i class="bi bi-save"></i>
+                            Kunde speichern
+                        </button>
+                    </div>
+
+                </form>
+
+            </div>
+        </div>
+    </div>
+
+</main>
 
 <?php include '../includes/footer.php'; ?>

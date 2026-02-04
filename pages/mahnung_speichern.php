@@ -13,8 +13,17 @@
  * - Expects vendor autoload and FPDF in ../vendor/...
  * - Produces robust PDF URL using DOCUMENT_ROOT when possible to avoid repeated "pages/" segments
  */
-
+$GLOBALS['PDF_UNICODE'] = true;
 header('Content-Type: application/json; charset=utf-8');
+
+// Allow both manual (web) POST and automated (CLI/cron) usage.
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$isCli = (PHP_SAPI === 'cli');
+if (!$isCli && strtoupper($method) !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Bitte per POST aufrufen.']);
+    exit;
+}
 
 // avoid accidental output before JSON
 ob_start();
@@ -52,6 +61,9 @@ try {
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
     ]);
+
+    // helpers for pdf paths
+    require_once __DIR__ . '/helpers.php';
 
     // ---- read / validate inputs ----
     $rechnungsnummer = trim($_POST['rechnungsnummer'] ?? '');
@@ -94,6 +106,27 @@ try {
     $client_email = $rechnung['client_email'] ?? null;
     $firma = $rechnung['firma'] ?? null;
 
+    // ---- prevent duplicate reminders for the same invoice and stage ----
+    try {
+        $chk = $pdo->prepare("SELECT id FROM mahnungen WHERE rechnung_id = :rid AND stufe = :stufe LIMIT 1");
+        $chk->execute([':rid' => $rechnung_id, ':stufe' => $stufe]);
+        $existing = $chk->fetchColumn();
+        if ($existing) {
+            // Do not create a second Zahlungserinnerung/Mahnung for the same stage
+            echo json_encode([
+                'success' => false,
+                'error' => 'duplicate_stage',
+                'message' => 'Für diese Rechnung existiert bereits eine Erinnerung/Mahnung in dieser Stufe.',
+                'existing_id' => (int)$existing
+            ]);
+            // Flush any buffered non‑JSON output
+            @ob_end_clean();
+            return; // stop further processing
+        }
+    } catch (Throwable $e) {
+        // if check fails, continue but better be safe and block to avoid duplicates due to race conditions
+    }
+
     // ---- compute base amounts ----
     $base_amount = 0.0;
     if (isset($rechnung['gesamt']) && is_numeric($rechnung['gesamt']) && $rechnung['gesamt'] !== '') {
@@ -107,25 +140,47 @@ try {
     // heuristic: if firma present -> treat as business (B2B / e.U. typical)
     $isB2B = ($firma && trim($firma) !== '');
 
+    // Load app-config for interest/fees behavior
+    $cfg = [];
+    $configFile = __DIR__ . '/../config/app-config.php';
+    if (file_exists($configFile)) {
+        require_once $configFile;
+        if (class_exists('CRMConfig') && property_exists('CRMConfig','mahnung')) {
+            $cfg = (array) CRMConfig::$mahnung;
+        }
+    }
+    $interest_enabled = (bool)($cfg['interest_enabled'] ?? false);
+
     // defaults (can be overridden by POST)
     $interest_percent = ($interest_input === '') ? ($isB2B ? 10.73 : 4.00) : floatval($interest_input);
-    $stage_fee_amount = ($mahn_input === '') ? ($isB2B ? 40.00 : 3.00) : floatval($mahn_input);
+
+    // Stage fees from config (defaults: 0 for Erinnerung, config for others)
+    $stage_fee_amount = 0.0;
+    if ($stufe === 1) {
+        $stage_fee_amount = (float)($cfg['fee_mahnung1'] ?? 0.0);
+    } elseif ($stufe >= 2) {
+        $stage_fee_amount = (float)($cfg['fee_letzte'] ?? 0.0);
+    }
 
     // Apply explicit overrides from new fields when present
     if ($interest_percent_input !== null) { $interest_percent = $interest_percent_input; }
     if ($stage_fee_input !== null) { $stage_fee_amount = $stage_fee_input; }
     if ($net_amount_override !== null) { $base_amount = $net_amount_override; }
 
+    // Interest is optional and never applied for Zahlungserinnerung (stufe 0)
+    $apply_interest = $interest_enabled && ($stufe === 1 || $stufe >= 2);
+    if (!$apply_interest) { $interest_percent = 0.0; }
+
     // Calculate amounts
-    $interest_amount = round(($interest_percent / 100.0) * $base_amount, 2);
+    $interest_amount = $apply_interest ? round(($interest_percent / 100.0) * $base_amount, 2) : 0.0;
     $stage_fee_amount = round($stage_fee_amount, 2);
 
     // Optional VAT on net amount
     $ust_percent = ($ust_percent_input !== null) ? $ust_percent_input : null;
     $ust_amount = ($ust_percent !== null) ? round(($ust_percent / 100.0) * $base_amount, 2) : null;
 
-    // Total due includes VAT when provided
-    $total_due = $base_amount + $interest_amount + $stage_fee_amount + ($ust_amount ?? 0.0);
+    // Total due calculation per requirement
+    $total_due = $base_amount + ($ust_amount ?? 0.0) + ($apply_interest ? $interest_amount : 0.0) + $stage_fee_amount;
     $total_due = round($total_due, 2);
 
     // days_overdue from faelligkeit if present (can be overridden by POST)
@@ -143,172 +198,12 @@ try {
     }
     if ($days_overdue_input !== null) { $days_overdue = $days_overdue_input; }
 
-    // ---- ensure pdf directory exists and writable ----
-    $pdfDirCandidate = __DIR__ . '/../pdf/mahnungen';
-    if (!is_dir($pdfDirCandidate)) {
-        if (!@mkdir($pdfDirCandidate, 0755, true)) {
-            throw new Exception("PDF-Verzeichnis existiert nicht und konnte nicht erstellt werden: {$pdfDirCandidate}");
-        }
-    }
-    $pdfDir = realpath($pdfDirCandidate);
-    if ($pdfDir === false) throw new Exception("PDF-Verzeichnis konnte nicht ermittelt werden.");
-    if (!is_writable($pdfDir)) {
-        // try chmod, may fail on some hosts
-        @chmod($pdfDir, 0775);
-        if (!is_writable($pdfDir)) {
-            throw new Exception("PDF-Verzeichnis ist nicht beschreibbar: {$pdfDir}. Setzen Sie Berechtigungen (chown/chmod).");
-        }
-    }
-
-    // ---- generate PDF using FPDF (defensive) ----
-    $safeInvoice = preg_replace('/[^A-Za-z0-9_-]/', '_', $rechnungsnummer);
-    $pdfFilename = "mahnung_{$safeInvoice}_stufe{$stufe}_" . time() . ".pdf";
-    $pdfFullPath = $pdfDir . DIRECTORY_SEPARATOR . $pdfFilename;
-
-    try {
-        // Basic FPDF layout - you can expand this (logo, company details, invoice rows, etc.)
-        $pdf = new FPDF('P','mm','A4');
-        $pdf->SetAutoPageBreak(true, 20);
-        $pdf->AddPage();
-
-        // ------------------------
-        // DejaVu font loading logic
-        // ------------------------
-        $usingDejaVu = false;
-
-        // Candidate PHP font definition files (makefont.php outputs)
-        $phpFontCandidates = [
-            __DIR__ . '/../vendor/setasign/fpdf/font/DejaVuSans.php',
-            __DIR__ . '/../vendor/setasign/fpdf/font/dejavu-sans-ttf-2.37/DejaVuSans.php',
-            __DIR__ . '/../font/DejaVuSans.php',
-            __DIR__ . '/../fonts/DejaVuSans.php'
-        ];
-
-        foreach ($phpFontCandidates as $pf) {
-            if (file_exists($pf)) {
-                try {
-                    // Some FPDF builds accept a direct path here
-                    $pdf->AddFont('DejaVu', '', $pf);
-                    $pdf->AddFont('DejaVu', 'B', $pf);
-                    $usingDejaVu = true;
-                    break;
-                } catch (Exception $e) {
-                    // ignore and continue
-                }
-            }
-        }
-
-        // If no PHP definition was found, try TTF registration (many forks support AddFont with TTF + $isTTF=true)
-        if (!$usingDejaVu) {
-            $ttfCandidates = [
-                __DIR__ . '/../vendor/setasign/fpdf/font/dejavu-sans-ttf-2.37/ttf/DejaVuSans.ttf',
-                __DIR__ . '/../vendor/setasign/fpdf/font/dejavu/DejaVuSans.ttf',
-                __DIR__ . '/../fonts/DejaVuSans.ttf',
-                __DIR__ . '/../font/DejaVuSans.ttf'
-            ];
-            foreach ($ttfCandidates as $ttf) {
-                if (file_exists($ttf)) {
-                    try {
-                        // 4th parameter true: attempt to register as TrueType font (supported in many FPDF variants)
-                        $pdf->AddFont('DejaVu', '', $ttf, true);
-                        $pdf->AddFont('DejaVu', 'B', $ttf, true);
-                        $usingDejaVu = true;
-                        break;
-                    } catch (Exception $e) {
-                        // ignore and keep trying
-                    }
-                }
-            }
-        }
-
-        // helper: transliterate / prepare text depending on font availability
-        function safe_text_for_pdf($text, $usingDejaVuLocal) {
-            if ($text === null) return '';
-            if ($usingDejaVuLocal) {
-                // Ensure string is UTF-8 (source file should be saved as UTF-8 without BOM)
-                return $text;
-            } else {
-                // Arial in FPDF expects ISO-8859-1 - attempt transliteration
-                if (function_exists('iconv')) {
-                    $out = @iconv('UTF-8', 'ISO-8859-1//TRANSLIT', $text);
-                    if ($out !== false) return $out;
-                }
-                // fallback: replace non-ASCII with '?'
-                return preg_replace('/[^\x20-\x7E]/', '?', $text);
-            }
-        }
-
-        // choose font names used in SetFont calls
-        $regularFont = $usingDejaVu ? 'DejaVu' : 'Arial';
-        $boldFont = $usingDejaVu ? 'DejaVu' : 'Arial';
-
-        // header
-        $pdf->SetFont($boldFont,'B',14);
-        $companyName = 'Ihre Firma'; // replace with config or DB if available
-        $pdf->Cell(0,7, safe_text_for_pdf($companyName, $usingDejaVu), 0, 1);
-
-        $pdf->SetFont($regularFont,'',10);
-        $pdf->Cell(0,6, safe_text_for_pdf('Mahnung / Zahlungserinnerung', $usingDejaVu), 0, 1);
-        $pdf->Ln(4);
-
-        // invoice details & recipient
-        $pdf->SetFont($regularFont,'',10);
-        $pdf->Cell(100,6, safe_text_for_pdf("Rechnung: {$rechnungsnummer}", $usingDejaVu), 0, 0);
-        $pdf->Cell(0,6, safe_text_for_pdf("Datum: " . date('Y-m-d'), $usingDejaVu), 0, 1);
-        $pdf->Ln(2);
-        $clientLine = "Kunde: " . ($rechnung['client_name'] ?? '') . ($firma ? " ({$firma})" : '');
-        $pdf->Cell(0,6, safe_text_for_pdf($clientLine, $usingDejaVu), 0, 1);
-        $pdf->Ln(4);
-
-        // body text by stage
-        $text = '';
-        if ($stufe === 0) {
-            $text = "Zahlungserinnerung: Wir erinnern an die Begleichung der offenen Rechnung {$rechnungsnummer}. Bitte überweisen Sie den ausstehenden Betrag innerhalb von {$due_days} Tagen.";
-        } elseif ($stufe === 1) {
-            $text = "Mahnung 1: Diese Mahnung fordert zur Zahlung innerhalb von {$due_days} Tagen auf.";
-        } elseif ($stufe === 2) {
-            $text = "Mahnung 2: Zweite Mahnung. Bitte begleichen Sie die Forderung innerhalb von {$due_days} Tagen.";
-        } else {
-            $text = "Letzte Mahnung: Sollte die Zahlung weiterhin ausbleiben, behalten wir uns weitere rechtliche Schritte vor.";
-        }
-        $pdf->MultiCell(0,6, safe_text_for_pdf($text, $usingDejaVu));
-        $pdf->Ln(6);
-
-        // amounts table
-        $pdf->SetFont($regularFont,'',10);
-        $pdf->Cell(120,6, safe_text_for_pdf('Netto Betrag', $usingDejaVu), 1, 0);
-        $pdf->Cell(0,6, safe_text_for_pdf(number_format($base_amount, 2) . ' €', $usingDejaVu), 1, 1);
-        $pdf->Cell(120,6, safe_text_for_pdf('Verzugszinsen (' . $interest_percent . '%)', $usingDejaVu), 1, 0);
-        $pdf->Cell(0,6, safe_text_for_pdf(number_format($interest_amount, 2) . ' €', $usingDejaVu), 1, 1);
-        $pdf->Cell(120,6, safe_text_for_pdf('Mahnpauschale', $usingDejaVu), 1, 0);
-        $pdf->Cell(0,6, safe_text_for_pdf(number_format($stage_fee_amount, 2) . ' €', $usingDejaVu), 1, 1);
-        $pdf->SetFont($boldFont,'B',12);
-        $pdf->Cell(120,8, safe_text_for_pdf('Total fällig', $usingDejaVu), 1, 0);
-        $pdf->Cell(0,8, safe_text_for_pdf(number_format($total_due, 2) . ' €', $usingDejaVu), 1, 1);
-
-        $pdf->Ln(8);
-        $pdf->SetFont($regularFont,'I',9);
-        $pdf->MultiCell(0,5, safe_text_for_pdf("Hinweis: Diese Mahnung wurde automatisch erstellt.", $usingDejaVu));
-
-        // If DejaVu isn't available, add a small note in the PDF (helps debugging)
-        if (!$usingDejaVu) {
-            $pdf->Ln(4);
-            $pdf->SetFont($regularFont, '', 7);
-            $pdf->Cell(0, 4, safe_text_for_pdf('Hinweis: DejaVuSans nicht gefunden — Text wurde transliteriert für Arial.', $usingDejaVu), 0, 1);
-        }
-
-        // write file
-        $pdf->Output('F', $pdfFullPath);
-        clearstatcache(true, $pdfFullPath);
-        if (!file_exists($pdfFullPath)) {
-            throw new Exception("PDF wurde nicht erzeugt (FPDF Output fehlgeschlagen). Pfad: {$pdfFullPath}");
-        }
-    } catch (Exception $e) {
-        throw new Exception("PDF-Generierung fehlgeschlagen: " . $e->getMessage());
-    }
+    // Legacy inline PDF generation removed. PDFs are exclusively generated by /pages/mahnung_pdf.php.
+    // Continue to persist data and return the generator URL in the response.
 
     // ---- insert mahnung into DB ----
-    $pdfPathForDb = 'pdf/mahnungen/' . $pdfFilename; // relative path stored in DB
+    // We no longer generate the PDF here; set pdf_path after insert based on standard path
+    $pdfPathForDb = '';
 
     // Prefer custom date from form; otherwise invoice date; fallback to today
     $datumForDb = ($custom_datum !== '') ? $custom_datum : (($rechnung['datum'] ?? null) ?: date('Y-m-d'));
@@ -345,25 +240,30 @@ try {
     $update = $pdo->prepare("UPDATE rechnungen SET mahn_stufe = :stufe WHERE id = :id");
     $update->execute([':stufe' => $stufe, ':id' => $rechnung_id]);
 
-    // ---- compute robust PDF URL to return to client ----
-    // Build safe URL via the serve_pdf endpoint
-// Use the secure serve_pdf endpoint to avoid router/redirect loops.
-// Ensure $pdfFilename contains only the file basename
-    $pdfFilenameSafe = basename($pdfFilename);
-    $pdfUrl = '/pages/serve_pdf.php?file=' . rawurlencode($pdfFilenameSafe);
+    // ---- compute generator URL and set pdf_path metadata ----
+    $pdfUrl = '/pages/document_pdf.php?type=mahnung&id=' . $mahnung_id . '&force=1';
+    // update pdf_path to the standard location (metadata only; actual file written by generator)
+    try {
+        $stdWeb = pdf_web_path('mahnung', (int)$mahnung_id, (string)$stufe, (string)$datumForDb);
+        $pdo->prepare('UPDATE mahnungen SET pdf_path = ? WHERE id = ?')->execute([$stdWeb, $mahnung_id]);
+    } catch (Throwable $e) { /* ignore */ }
 
-    // Preferred: map filesystem path to DOCUMENT_ROOT if possible to create absolute URL
-    if (!empty($_SERVER['DOCUMENT_ROOT']) && strpos($pdfFullPath, $_SERVER['DOCUMENT_ROOT']) === 0 && !empty($_SERVER['HTTP_HOST'])) {
-        $relative = substr($pdfFullPath, strlen(rtrim($_SERVER['DOCUMENT_ROOT'], '/\\')));
-        $relative = str_replace('\\', '/', $relative);
-        if ($relative === '' || $relative[0] !== '/') $relative = '/' . $relative;
-        $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        $pdfUrl = $protocol . '://' . $_SERVER['HTTP_HOST'] . $relative;
-        // normalize simple '/../' sequences out (in case of odd docroot)
-        $pdfUrl = preg_replace('#/[^/]+/\\.\\./#', '/', $pdfUrl);
-    } else {
-        // fallback remains relative (works if /pdf/ is inside public webroot)
-        $pdfUrl = '/' . ltrim($pdfPathForDb, '/\\');
+    // ---- generate the PDF now using the shared base template and the common body ----
+    try {
+        if (!defined('FPDF_FONTPATH')) { define('FPDF_FONTPATH', __DIR__ . '/..'); }
+        require_once __DIR__ . '/base_template.php';
+        $pdf = pdf_base_create($pdo, ['title' => 'Mahnung']);
+        // Ensure mahnung_body.php sees the ID variable
+        $mahnung_id_local = (int)$mahnung_id;
+        $mahnung_id = $mahnung_id_local;
+        $__body = __DIR__ . '/mahnung_body.php';
+        if (is_file($__body)) { include $__body; }
+        // Save to the canonical path that matches mahnung_pdf/document_pdf
+        $pdfFile = pdf_file_path('mahnung', $mahnung_id_local, (string)$stufe, (string)$datumForDb);
+        $pdf->Output('F', $pdfFile);
+    } catch (Throwable $e) {
+        // Non-fatal: keep API response success so UI can still open the generator URL
+        log_msg('PDF generation failed in mahnung_speichern: ' . $e->getMessage());
     }
 
     // ---- optionally send email now (do not abort on email errors) ----
@@ -381,9 +281,8 @@ try {
                     $mail = getMailer();
                     $mail->addAddress($client_email);
                     $mail->Subject = "Mahnung / Zahlungserinnerung: Rechnung " . $rechnungsnummer;
-                    $mail->Body = "Sehr geehrte Damen und Herren,\n\nanbei die Mahnung zu Rechnung {$rechnungsnummer} (Stufe {$stufe}).\nBitte überweisen Sie den Betrag von " . number_format($total_due, 2) . " €.\n\nMit freundlichen Grüßen\n";
+                    $mail->Body = "Sehr geehrte Damen und Herren,\n\nhiermit übermitteln wir Ihnen einen Hinweis zur offenen Rechnung {$rechnungsnummer} (Stufe {$stufe}). Der derzeit fällige Betrag beträgt " . number_format($total_due, 2) . " €.\n\nSie können die Mahnung unter folgendem Link abrufen:\n" . $pdfUrl . "\n\nMit freundlichen Grüßen\n";
                     $mail->AltBody = strip_tags($mail->Body);
-                    $mail->addAttachment($pdfFullPath, $pdfFilename);
                     $mail->send();
                     // mark sent
                     $pdo->prepare("UPDATE mahnungen SET sent_email = 1, email_result = :res WHERE id = :id")
@@ -404,6 +303,7 @@ try {
     echo json_encode([
         'success' => true,
         'mahnung_id' => $mahnung_id,
+        'pdf_url' => $pdfUrl,
         'pdf' => $pdfUrl,
         'pdf_path_db' => $pdfPathForDb,
         'total_due' => $total_due

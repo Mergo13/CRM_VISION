@@ -16,9 +16,30 @@ try {
 } catch (Throwable $e) { $db_error = $e->getMessage(); $clients = []; }
 
 try {
-    // Produkte mit einfachem Preis (ggf. Staffelpreise später ergänzen)
-    $products = $pdo->query("SELECT id, name, preis FROM produkte ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
+    // Produkte mit Basispreis; wenn p.preis NULL, nimm kleinste Staffel aus produkt_preise
+    $products = $pdo->query("SELECT p.id, p.name,
+                   COALESCE(
+                       p.preis,
+                       (SELECT pp.preis FROM produkt_preise pp WHERE pp.produkt_id = p.id ORDER BY pp.menge ASC LIMIT 1)
+                   ) AS preis
+            FROM produkte p
+            ORDER BY p.name ASC")->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) { $products = []; }
+
+// Alle Staffelpreise laden: { produkt_id: [ {qty, price}, ... ] }
+$priceTiers = [];
+try {
+    $stmt = $pdo->query("SELECT produkt_id, menge, preis FROM produkt_preise ORDER BY produkt_id ASC, menge ASC");
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($rows as $r) {
+        $pid = (int)$r['produkt_id'];
+        if (!isset($priceTiers[$pid])) { $priceTiers[$pid] = []; }
+        $priceTiers[$pid][] = [
+            'qty' => (int)$r['menge'],
+            'price' => (float)$r['preis'],
+        ];
+    }
+} catch (Throwable $e) { $priceTiers = []; }
 
 $today = date('Y-m-d');
 // Vorschau der Angebotsnummer (serverseitige Vorschau; tatsächliche Nummer generiert der Server beim Speichern)
@@ -29,21 +50,23 @@ try {
 } catch (Throwable $e) { $countToday = 0; }
 $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0', STR_PAD_LEFT);
 ?>
-<!doctype html>
-<html lang="de">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Angebot erstellen</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
-</head>
-<body>
+<?php
+$pageTitle = 'Angebot erstellen';
+include __DIR__ . '/../includes/header.php';
+?>
 <div class="container my-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2 class="text-primary"><i class="bi bi-file-earmark-plus me-2"></i>Neues Angebot erstellen</h2>
-        <div>
-            <a href="/pages/angeboten-list.php" class="btn btn-outline-secondary"><i class="bi bi-list"></i> Zur Liste</a>
+    <div class="toolbar p-3 p-md-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center">
+            <h1 class="h3 mb-0">
+                <i class="bi bi-file-earmark-plus me-2" aria-hidden="true"></i>
+                Neues Angebot
+            </h1>
+            <div class="d-flex gap-2">
+                <a href="/pages/angeboten-list.php" class="btn btn-light">
+                    <i class="bi bi-list" aria-hidden="true"></i>
+                    Zur Liste
+                </a>
+            </div>
         </div>
     </div>
 
@@ -57,9 +80,10 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
             <div class="row g-3">
                 <div class="col-md-6">
                     <label for="client_id" class="form-label">Bestehenden Kunden wählen</label>
-                    <select name="client_id" id="client_id" class="form-select">
+                    <input type="text" id="clientFilter" class="form-control form-control-sm mb-2" placeholder="Suchen…" aria-label="Kunde filtern">
+                    <select name="client_id" id="client_id" class="form-select form-select-lg text-dark bg-white border-dark">
                         <option value="">— Kunde auswählen —</option>
-                        <?php foreach ($clients as $c): $label = trim(($c['firma'] ?? '') . ' ' . ($c['name'] ?? '')); ?>
+                        <?php foreach ($clients as $c): $firma = trim((string)($c['firma'] ?? '')); $name = trim((string)($c['name'] ?? '')); $label = $firma !== '' && $name !== '' ? ($firma . ' — ' . $name) : ($firma !== '' ? $firma : $name); ?>
                             <option value="<?= (int)$c['id'] ?>"><?= htmlspecialchars($label ?: ('Kunde #' . (int)$c['id'])) ?></option>
                         <?php endforeach; ?>
                     </select>
@@ -139,7 +163,7 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
         <div class="card-header bg-light fw-bold">Positionen</div>
         <div class="card-body">
             <div class="table-responsive">
-                <table class="table table-bordered align-middle" id="posTable">
+                <table class="table table-bordered table-hover align-middle" id="posTable">
                     <thead>
                     <tr>
                         <th style="min-width:280px">Produkt</th>
@@ -155,6 +179,13 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
             </div>
             <button id="btnAddRow" type="button" class="btn btn-sm btn-success"><i class="bi bi-plus-circle"></i> Zeile hinzufügen</button>
         </div>
+        <div class="card-header bg-light fw-bold">Hinweis / Bemerkung</div>
+        <div class="card-body">
+            <div class="mb-3">
+                <label class="form-label">Hinweis für den Kunden (optional)</label>
+                <textarea name="hinweis" class="form-control" rows="3" placeholder="Dieser Hinweis erscheint im PDF unter der Summe."></textarea>
+            </div>
+        </div>
         <div class="card-footer d-flex justify-content-between align-items-center">
             <div class="fw-bold">Summe: <span id="summe">0,00 €</span></div>
             <div>
@@ -167,16 +198,35 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
 <script>
 (function(){
   const products = <?php echo json_encode($products, JSON_UNESCAPED_UNICODE); ?>;
+  const priceTiers = <?php echo json_encode($priceTiers); ?>;
 
   const posBody = document.getElementById('posBody');
   const sumEl = document.getElementById('summe');
   const clientSelect = document.getElementById('client_id');
+  const clientFilter = document.getElementById('clientFilter');
   const newClientBox = document.getElementById('newClientBox');
   const toggleNewClient = document.getElementById('toggleNewClient');
 
+  // Lightweight filter for client select
+  if (clientFilter && clientSelect) {
+    clientFilter.addEventListener('input', function(){
+      const q = (this.value || '').toLowerCase();
+      Array.from(clientSelect.options).forEach((opt, idx) => {
+        if (idx === 0) { opt.hidden = false; return; }
+        const t = (opt.textContent || '').toLowerCase();
+        opt.hidden = q !== '' && !t.includes(q);
+      });
+    });
+  }
+
   function formatMoney(n){
     const x = Number(n||0);
-    return x.toFixed(2).replace('.', ',') + ' €';
+    try {
+      return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(x);
+    } catch (e) {
+      // Fallback for older browsers/environments
+      return x.toFixed(2).replace('.', ',') + ' €';
+    }
   }
 
   function recalcRow(tr){
@@ -195,6 +245,7 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
 
   function productOptionsHTML(){
     let html = '<option value="">— Produkt wählen —</option>';
+    html += '<option value="manual">Manuell eingeben</option>';
     for (const p of products){
       const price = (p.preis==null?0:Number(p.preis));
       html += `<option value="${String(p.id)}" data-price="${price}">${escapeHtml(p.name||('Produkt #'+p.id))}</option>`;
@@ -209,15 +260,26 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
         <select name="product_id[]" class="form-select product">
           ${productOptionsHTML()}
         </select>
+        <input
+          name="produkt_name[]"
+          type="text"
+          class="form-control mt-2 produkt-name"
+          placeholder="Produktname (manuell)"
+          style="display:none">
+        <textarea
+          name="beschreibung[]"
+          class="form-control mt-2 beschreibung"
+          placeholder="Beschreibung (für manuelle Position)"
+          style="display:none"></textarea>
       </td>
       <td>
-        <input name="menge[]" type="number" min="0" step="0.01" class="form-control menge" value="1">
+        <input name="menge[]" type="number" min="0" step=".5" class="form-control menge" value="1">
       </td>
       <td>
-        <input name="preis[]" type="number" min="0" step="0.01" class="form-control preis" value="0.00">
+        <input type="number" name="preis[]" class="form-control preis" step="0.01">
       </td>
       <td class="text-end align-middle"><span class="zeilensumme">0,00</span> €</td>
-      <td><button type="button" class="btn btn-sm btn-danger btn-remove"><i class="bi bi-x"></i></button></td>
+      <td><button type="button" class="btn btn-sm btn-danger btn-remove" aria-label="Zeile entfernen"><i class="bi bi-x" aria-hidden="true"></i></button></td>
     `;
     posBody.appendChild(tr);
   }
@@ -233,21 +295,84 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
 
   document.getElementById('btnAddRow').addEventListener('click', addRow);
 
+  function getTierPrice(productId, qty){
+    qty = parseFloat(qty)||0;
+    const key1 = String(productId);
+    const key2 = Number(productId);
+    const tiers = (priceTiers && (priceTiers[key1] || priceTiers[key2])) || [];
+    let price = null;
+    for (let i=0;i<tiers.length;i++){
+      if (qty >= (tiers[i].qty||0)) price = parseFloat(tiers[i].price)||0; else break;
+    }
+    if (price===null){
+      const p = (products||[]).find(p => String(p.id)===String(productId));
+      if (p && p.preis!=null) return parseFloat(p.preis)||0;
+      return 0;
+    }
+    return price;
+  }
+
+  function updatePrice(select){
+    const tr = select.closest('tr');
+    const priceInput = tr.querySelector('.preis');
+    const productId = select.value;
+    const nameInput = tr.querySelector('.produkt-name');
+    const descInput = tr.querySelector('.beschreibung');
+
+    // Always allow editing price
+    if (priceInput) priceInput.readOnly = false;
+
+    if (!productId){
+      // No selection: hide manual fields, keep existing price untouched
+      if (nameInput) { nameInput.style.display = 'none'; nameInput.value = ''; }
+      if (descInput) { descInput.style.display = 'none'; descInput.value = ''; }
+      recalcRow(tr); recalcTotal();
+      return;
+    }
+
+    if (productId === 'manual'){
+      // Manual entry: show product name + description; leave any existing price as-is
+      if (nameInput) nameInput.style.display = '';
+      if (descInput) descInput.style.display = '';
+      recalcRow(tr); recalcTotal();
+      return;
+    }
+
+    // Real product selected: hide manual inputs
+    if (nameInput) { nameInput.style.display = 'none'; nameInput.value = ''; }
+    if (descInput) { descInput.style.display = 'none'; descInput.value = ''; }
+
+    // Set default price only once, if the field is empty. Use the option's data-price as initial default.
+    if (priceInput && (priceInput.value === '' || priceInput.value == null)){
+      const opt = select.options[select.selectedIndex];
+      const def = opt && opt.dataset && opt.dataset.price ? parseFloat(opt.dataset.price) : null;
+      if (def != null && !Number.isNaN(def)) {
+        priceInput.value = def.toFixed(2);
+      }
+    }
+
+    // Never make the field readonly; user can negotiate/change price
+    recalcRow(tr); recalcTotal();
+  }
+
+  function calculateRowTotal(input){
+    const tr = input.closest('tr');
+    // Only multiply quantity × current price; never touch the price value itself
+    recalcRow(tr); recalcTotal();
+  }
+
   posBody.addEventListener('change', e => {
     const t = e.target;
-    const tr = t.closest('tr');
     if (t.classList.contains('product')){
-      const sel = t.options[t.selectedIndex];
-      const price = parseFloat(sel.getAttribute('data-price') || '0');
-      tr.querySelector('.preis').value = price.toFixed(2);
-      recalcRow(tr); recalcTotal();
+      updatePrice(t);
+    } else if (t.classList.contains('menge') || t.classList.contains('preis')){
+      calculateRowTotal(t);
     }
   });
   posBody.addEventListener('input', e => {
     const t = e.target;
     if (t.classList.contains('menge') || t.classList.contains('preis')){
-      const tr = t.closest('tr');
-      recalcRow(tr); recalcTotal();
+      calculateRowTotal(t);
     }
   });
   posBody.addEventListener('click', e => {
@@ -266,11 +391,21 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
 
   document.getElementById('angebotForm').addEventListener('submit', async function(ev){
     ev.preventDefault();
-    // Validate at least one position with a product
+    // Validate at least one valid position (product or manual with description + price)
     const rows = Array.from(posBody.querySelectorAll('tr'));
     if (!rows.length){ alert('Bitte mindestens eine Position hinzufügen.'); return; }
-    const hasProduct = rows.some(tr => (tr.querySelector('.product').value||'') !== '');
-    if (!hasProduct){ alert('Bitte ein Produkt auswählen.'); return; }
+    const hasValid = rows.some(tr => {
+      const sel = tr.querySelector('.product');
+      const val = (sel && sel.value) ? sel.value : '';
+      if (val && val !== 'manual') return true; // real product
+      if (val === 'manual'){
+        const name = (tr.querySelector('.produkt-name')?.value||'').trim();
+        const price = parseFloat(tr.querySelector('.preis')?.value||'0');
+        return name !== '' && price > 0;
+      }
+      return false;
+    });
+    if (!hasValid){ alert('Bitte ein Produkt auswählen oder manuelle Position mit Produktname und Preis angeben.'); return; }
 
     const fd = new FormData(this);
     try{
@@ -296,7 +431,8 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
 
         if (json && json.success){
         alert('Angebot gespeichert.');
-        if (json.pdf_path){ window.open(json.pdf_path, '_blank'); }
+        const url = json.pdf_url || ('/pages/angebot_pdf.php?id=' + (json.angebot_id || '') + '&force=1');
+        if (url){ window.location.href = url; }
       } else {
         alert((json && json.error) ? json.error : 'Fehler beim Speichern.');
       }
@@ -306,6 +442,4 @@ $defaultNum = 'A-' . date('dm') . '-' . str_pad((string)($countToday + 1), 4, '0
   });
 })();
 </script>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-</body>
-</html>
+<?php include __DIR__ . '/../includes/footer.php'; ?>
