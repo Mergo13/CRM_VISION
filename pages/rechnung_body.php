@@ -652,7 +652,7 @@ if (function_exists('mb_substr') && mb_strlen($ref, 'UTF-8') > 35) {
     $pdf->SetTextColor(60, 60, 60);
 
     $footerText =
-        "Vision L&T e.U.\n" .
+        "Vision L&T\n" .
         "Inh. Mergim Izairi\n";
 
     $pdf->MultiCell(0, 4.5, enc($footerText), 0, 'L');

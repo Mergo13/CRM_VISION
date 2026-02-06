@@ -69,3 +69,13 @@ db_crm/
 .vscode/
 *.iml
 *.idea/
+
+/vendor/
+
+
+.env.*
+!.env.example
+
+/logs/
+/pdf/
+/data/
