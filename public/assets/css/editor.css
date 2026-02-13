@@ -1,0 +1,105 @@
+.editor-container {
+    display: flex;
+    gap: 30px;
+    margin-top: 20px;
+    align-items: flex-start;
+}
+
+.editor-sidebar {
+    width: 300px;
+    background: #f4f4f4;
+    padding: 20px;
+    border-radius: 8px;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+}
+
+.control-group {
+    margin-bottom: 20px;
+    padding-bottom: 15px;
+    border-bottom: 1px solid #ddd;
+}
+
+.control-group h3 {
+    margin-top: 0;
+    font-size: 1.1rem;
+    margin-bottom: 10px;
+}
+
+.control-group .btn {
+    width: 100%;
+    margin-bottom: 10px;
+    box-sizing: border-box;
+}
+
+.btn-ai {
+    background: #6a1b9a !important;
+}
+
+.btn-success {
+    background: #2e7d32 !important;
+}
+
+.btn-danger {
+    background: #c62828 !important;
+}
+
+.editor-canvas-wrapper {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    background: #eee;
+    padding: 40px;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.mockup-container {
+    position: relative;
+    display: inline-block;
+    width: 600px; /* Fixed width for the mockup display */
+}
+
+#tshirt-mockup {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.print-area-container {
+    position: absolute;
+    top: 22%;    /* Positioning adjusted for the T-shirt chest area */
+    left: 25%;
+    width: 50%;
+    height: 60%;
+    border: 1px dashed rgba(0,0,0,0.2);
+    pointer-events: none; /* Allows clicks through to the canvas */
+}
+
+.canvas-container {
+    position: absolute !important;
+    top: 0;
+    left: 0;
+    pointer-events: auto !important;
+}
+
+#tshirt-canvas {
+    border: none;
+}
+
+#status-messages {
+    margin-top: 10px;
+    font-size: 0.9rem;
+}
+
+.warning {
+    color: #e65100;
+    font-weight: bold;
+}
+
+.error {
+    color: #c62828;
+}
+
+.success {
+    color: #2e7d32;
+}
