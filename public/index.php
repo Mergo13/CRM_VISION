@@ -1,70 +1,89 @@
-<?php 
-include __DIR__ . '/../includes/header.php'; 
-
-// Ensure $rel_path is defined
+<?php
+include __DIR__ . '/../includes/header.php';
 if (!isset($rel_path)) {
     $rel_path = '';
 }
 ?>
-    <section class="py-5 text-center bg-light rounded-3 mb-4">
-        <div class="container py-5">
-            <h1 class="display-4 fw-bold text-dark">Welcome to Print Studio (VISION L&T)</h1>
-            <p class="col-lg-8 mx-auto fs-5 text-muted">Wir sind eine kreative Werbeagentur, die sich auf die ganzheitliche Vermarktung und Stärkung von Marken spezialisiert hat. Von der Strategie über das Design bis hin zur Umsetzung bieten wir unseren Kunden alles aus einer Hand.</p>
-            <div class="d-grid gap-2 d-sm-flex justify-content-sm-center">
-                <a href="shop.php" class="btn btn-primary btn-lg px-4 gap-3">Explore Shop</a>
-                <a href="about.php" class="btn btn-outline-secondary btn-lg px-4">Learn More</a>
+<section class="hero-luxury rounded-4 p-4 p-lg-5 mb-5 overflow-hidden position-relative">
+    <div class="hero-glow"></div>
+    <div class="row align-items-center g-4 position-relative">
+        <div class="col-lg-7">
+            <span class="eyebrow-pill mb-3 d-inline-flex">Premium Print Studio • Wels</span>
+            <h1 class="display-4 fw-bold mb-3">Wir bauen Markenauftritte, die sofort professionell wirken.</h1>
+            <p class="lead text-secondary mb-4">Von individualisierten Textilien bis hin zu Geschäftsausstattung: alles aus einer Hand, mit klarem Design und zuverlässiger Lieferung.</p>
+            <div class="d-flex flex-wrap gap-3">
+                <a href="shop.php" class="btn btn-primary btn-lg px-4">Kollektion ansehen</a>
+                <a href="contact.php" class="btn btn-outline-dark btn-lg px-4">Kostenlose Beratung</a>
+            </div>
+            <div class="d-flex flex-wrap gap-3 mt-4">
+                <span class="metric-chip"><strong>24h</strong> Rückmeldung</span>
+                <span class="metric-chip"><strong>5★</strong> Servicequalität</span>
+                <span class="metric-chip"><strong>100%</strong> personalisierbar</span>
             </div>
         </div>
-    </section>
+        <div class="col-lg-5">
+            <div class="glass-card p-4 rounded-4 h-100">
+                <p class="text-uppercase fw-semibold small mb-3 text-primary">Warum VISION L&T?</p>
+                <div class="d-flex flex-column gap-3">
+                    <div class="feature-line"><i class="bi bi-check2-circle"></i>Design-Editor für präzise Personalisierung</div>
+                    <div class="feature-line"><i class="bi bi-check2-circle"></i>Business-ready Qualität für Unternehmen</div>
+                    <div class="feature-line"><i class="bi bi-check2-circle"></i>Transparente Preise ohne Überraschungen</div>
+                    <div class="feature-line"><i class="bi bi-check2-circle"></i>Produktion und Beratung aus Österreich</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
 
-    <section class="py-5">
-        <div class="container">
-            <div class="row g-4">
-                <div class="col-md-4">
-                    <div class="card h-100 border-0 shadow-sm">
-                        <div class="card-body">
-                            <h5 class="card-title fw-bold">Textildruck</h5>
-                            <p class="card-text">Hochwertiger Textildruck mit eigenen Designs, Text oder Fotos.</p>
-                        </div>
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="card h-100 border-0 shadow-sm">
-                        <div class="card-body">
-                            <h5 class="card-title fw-bold">Stempel erstellen</h5>
-                            <p class="card-text">Schnell und einfach Firmenstempel oder Stempel für den Privatgebrauch bestellen!</p>
-                        </div>
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="card h-100 border-0 shadow-sm">
-                        <div class="card-body">
-                            <h5 class="card-title fw-bold">Klebefolien</h5>
-                            <p class="card-text">Individuelle Schriftzüge & Buchstaben als Aufkleber produzieren lassen.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
+<section class="mb-5">
+    <div class="d-flex justify-content-between align-items-end mb-3">
+        <div>
+            <p class="text-uppercase fw-semibold text-primary small mb-1">Highlights</p>
+            <h2 class="fw-bold mb-0">Unsere Bestseller für starke Marken</h2>
         </div>
-    </section>
+        <a href="shop.php" class="link-dark fw-semibold text-decoration-none">Alle Produkte <i class="bi bi-arrow-right"></i></a>
+    </div>
+    <div class="row g-4">
+        <div class="col-md-4">
+            <a href="product-detail.php?type=tshirt" class="text-decoration-none text-reset d-block h-100">
+                <article class="showcase-card h-100">
+                    <span class="showcase-icon"><i class="bi bi-palette2"></i></span>
+                    <h3 class="h5 fw-bold mt-3">Textildruck</h3>
+                    <p class="text-muted mb-0">Corporate Fashion, Event-Shirts und Merchandise mit edler Haptik.</p>
+                </article>
+            </a>
+        </div>
+        <div class="col-md-4">
+            <a href="product-detail.php?type=stempel" class="text-decoration-none text-reset d-block h-100">
+                <article class="showcase-card h-100">
+                    <span class="showcase-icon"><i class="bi bi-grid-3x3-gap"></i></span>
+                    <h3 class="h5 fw-bold mt-3">Stempel</h3>
+                    <p class="text-muted mb-0">Präzise gefertigte Büro- und Firmenstempel mit langlebiger Qualität.</p>
+                </article>
+            </a>
+        </div>
+        <div class="col-md-4">
+            <a href="shop.php" class="text-decoration-none text-reset d-block h-100">
+                <article class="showcase-card h-100">
+                    <span class="showcase-icon"><i class="bi bi-megaphone"></i></span>
+                    <h3 class="h5 fw-bold mt-3">Werbeprodukte</h3>
+                    <p class="text-muted mb-0">Markenartikel, Folien und Promotion-Material für Sichtbarkeit im Alltag.</p>
+                </article>
+            </a>
+        </div>
+    </div>
+</section>
 
-    <section class="py-5 bg-light rounded-3">
-        <div class="container">
-            <div class="row align-items-center">
-                <div class="col-lg-6">
-                    <h2 class="display-5 fw-bold mb-4">Werbeagentur</h2>
-                    <p class="lead">Wir bieten Ihnen professionelle Lösungen für Ihre Markenpräsenz.</p>
-                    <ul class="list-unstyled">
-                        <li class="mb-2"><i class="bi bi-check2-circle text-primary me-2"></i> Corporate Identity</li>
-                        <li class="mb-2"><i class="bi bi-check2-circle text-primary me-2"></i> Grafikdesign</li>
-                        <li class="mb-2"><i class="bi bi-check2-circle text-primary me-2"></i> Webdesign</li>
-                        <li class="mb-2"><i class="bi bi-check2-circle text-primary me-2"></i> Social Media Marketing</li>
-                    </ul>
-                </div>
-                <div class="col-lg-6">
-                    <img src="<?php echo $rel_path; ?>assets/images/promo.jpg" class="img-fluid rounded shadow" alt="Werbeagentur">
-                </div>
-            </div>
+<section class="premium-cta rounded-4 p-4 p-lg-5">
+    <div class="row align-items-center g-4">
+        <div class="col-lg-8">
+            <p class="text-uppercase fw-semibold small mb-2 text-primary">Nächster Schritt</p>
+            <h2 class="fw-bold mb-2">Startklar für einen Premium-Webshop-Auftritt?</h2>
+            <p class="text-muted mb-0">Lassen Sie Ihr nächstes Projekt von einem Team umsetzen, das Design und Produktion nahtlos verbindet.</p>
         </div>
-    </section>
+        <div class="col-lg-4 text-lg-end">
+            <a href="contact.php" class="btn btn-dark btn-lg px-4">Projekt starten</a>
+        </div>
+    </div>
+</section>
 <?php include __DIR__ . '/../includes/footer.php'; ?>
